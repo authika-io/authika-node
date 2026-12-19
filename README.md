@@ -1,11 +1,11 @@
 # Node.js server demo (#155)
 
-Use Node.js 22 or 24 and the [loopback issuer](../../docs/oidc-demo.md).
+Use Node.js 22 or 24 and the [loopback issuer](https://github.com/authika-io/authika/blob/main/docs/oidc-demo.md).
 Requires only Node built-ins. This adapter accepts the two synthetic fixtures
 on port 8081. Anyone on the host can obtain a demo identity. Keep it isolated.
 
 ```js
-import { demoBackend } from "./sdk/node/index.mjs";
+import { demoBackend } from "@authika/node";
 
 const client = demoBackend({
   issuer: "http://127.0.0.1:8081/east",
@@ -35,11 +35,12 @@ session liveness. Only the opaque access token goes to the fixed UserInfo route.
 Never accept ID tokens for API authorization or log credentials. Requests deny
 redirects, cap response bytes and use a per-request timeout without retries.
 
-Run `node --test sdk/node/index.test.mjs` for generated-key and transport
-tests. The live harness runs `node sdk/node/live.mjs` with a synthetic
+Run `node --test index.test.mjs` for generated-key and transport
+tests. The live harness runs `node live.mjs` with a synthetic
 exchange on standard input, including issuer, audience, nonce, id_token and
 access_token. It checks the signed response, UserInfo and callback replay.
 
 The demo provides no Admin API. Service authorization, durable transaction
 storage, TLS discovery, production JOSE library selection, key lifecycle and
 human security review remain prerequisites for broader use.
+Install locally with `npm install /path/to/authika-node`.

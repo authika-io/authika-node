@@ -1,0 +1,14 @@
+{
+  "name": "@authika/node",
+  "version": "0.1.0-dev.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": "./index.mjs",
+  "files": [
+    "index.mjs"
+  ],
+  "scripts": {
+    "test": "node --test index.test.mjs"
+  }
+}
