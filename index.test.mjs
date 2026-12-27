@@ -9,12 +9,12 @@ const config = { issuer: "http://127.0.0.1:8081/east", audience: "east-web" };
 const jwk = { ...publicKey.export({ format: "jwk" }), kid: "local", alg: "RS256" };
 const access = "a".repeat(43);
 const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
-function token(claims = {}, header = {}) {
+function token(claims = {}, header = {}, key = privateKey) {
   const iat = Math.floor(Date.now() / 1000);
   const data = encode({ kid: "local", alg: "RS256", typ: "JWT", ...header }) + "." +
     encode({ iss: config.issuer, aud: config.audience, sub: "east-alice",
       iat, exp: iat + 120, nonce: "nonce", ...claims });
-  return data + "." + sign("RSA-SHA256", Buffer.from(data), privateKey).toString("base64url");
+  return data + "." + sign("RSA-SHA256", Buffer.from(data), key).toString("base64url");
 }
 
 test("shares key lookup, consumes a callback once and limits unknown keys", async t => {
@@ -75,4 +75,58 @@ test("bounds both calls on timeout", async t => {
   const client = demoBackend({ ...config, timeoutMs: 10 });
   await assert.rejects(client.userInfo(access), /denied/);
   await assert.rejects(client.callback("nonce")(token()), /rejected/);
+});
+
+const second = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const nextJwk = { ...second.publicKey.export({ format: "jwk" }), kid: "next", alg: "RS256" };
+
+test("accepts both keys during rollover and refreshes once for a new key", async t => {
+  let keys = [jwk];
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ keys }));
+  const client = demoBackend(config);
+  const next = () => token({}, { kid: "next" }, second.privateKey);
+  await client.callback("nonce")(token());
+  keys = [nextJwk, jwk];
+  await assert.rejects(client.callback("nonce")(next()), /rejected/);
+  assert.equal(fetch.mock.callCount(), 1);
+  now = 5000;
+  await Promise.all([client.callback("nonce")(next()), client.callback("nonce")(next())]);
+  await client.callback("nonce")(token());
+  assert.equal(fetch.mock.callCount(), 2);
+  // A key ID never selects the other key.
+  await assert.rejects(client.callback("nonce")(token({}, { kid: "next" })), /rejected/);
+});
+
+test("drops cached keys after emergency revocation and at the cache deadline", async t => {
+  let answer = () => Response.json({ keys: [jwk] });
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  t.mock.method(globalThis, "fetch", async () => answer());
+  const client = demoBackend(config);
+  await client.callback("nonce")(token());
+  answer = () => { throw new Error(access); };
+  now = 59999;
+  // An outage triggered by an unknown key leaves the valid cache usable.
+  await assert.rejects(client.callback("nonce")(token({}, { kid: "next" })), /rejected/);
+  await client.callback("nonce")(token());
+  now = 65000;
+  await assert.rejects(client.callback("nonce")(token()), { message: "ID token rejected" });
+  answer = () => Response.json({ keys: [jwk] });
+  now = 70000;
+  await client.callback("nonce")(token());
+  answer = () => Response.json({ keys: [] });
+  now = 75000;
+  await assert.rejects(client.callback("nonce")(token({}, { kid: "next" })), /rejected/);
+  await assert.rejects(client.callback("nonce")(token()), /rejected/);
+});
+
+test("rejects ambiguous, private and oversized key sets", async t => {
+  const { d } = privateKey.export({ format: "jwk" });
+  for (const keys of [[jwk, { ...nextJwk, kid: "local" }], [jwk, nextJwk, { ...jwk, kid: "third" }],
+    [{ ...jwk, d }], [jwk, { ...nextJwk, use: "enc" }], [jwk, { ...nextJwk, alg: "RS512" }], "none"]) {
+    t.mock.method(globalThis, "fetch", async () => Response.json({ keys }));
+    await assert.rejects(demoBackend(config).callback("nonce")(token()), /rejected/);
+  }
 });

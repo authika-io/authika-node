@@ -6,9 +6,11 @@
   "license": "Apache-2.0",
   "exports": "./index.mjs",
   "files": [
-    "index.mjs"
+    "index.mjs",
+    "admin.mjs",
+    "contract.mjs"
   ],
   "scripts": {
-    "test": "node --test index.test.mjs"
+    "test": "node --test index.test.mjs admin.test.mjs"
   }
 }

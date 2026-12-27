@@ -1,5 +1,7 @@
 import { createPublicKey, verify } from "node:crypto";
 
+export { AdminError, demoAdmin } from "./admin.mjs";
+
 function requireValid(condition) {
   if (!condition) throw new Error("invalid input");
 }
@@ -35,15 +37,21 @@ async function request(url, timeoutMs, access) {
   }
 }
 
-function importSigningKey({ keys }) {
-  requireValid(Array.isArray(keys) && keys.length === 1);
-  const [key] = keys;
-  requireValid(key.kty === "RSA" && key.alg === "RS256" &&
-    (key.use === undefined || key.use === "sig") && key.d === undefined &&
-    typeof key.kid === "string" && key.kid.length > 0);
-  const publicKey = createPublicKey({ format: "jwk", key });
-  requireValid(publicKey.asymmetricKeyDetails.modulusLength >= 2048);
-  return { kid: key.kid, publicKey };
+// The issuer publishes one key, or two while a rotation overlaps. Reject the
+// whole set if any member is unexpected.
+function importSigningKeys(data) {
+  requireValid(Array.isArray(data?.keys) && data.keys.length <= 2);
+  const imported = new Map();
+  for (const key of data.keys) {
+    requireValid(key?.kty === "RSA" && key.alg === "RS256" &&
+      (key.use === undefined || key.use === "sig") && key.d === undefined &&
+      typeof key.kid === "string" && key.kid.length > 0 && !imported.has(key.kid));
+    const publicKey = createPublicKey({ format: "jwk", key });
+    const { modulusLength } = publicKey.asymmetricKeyDetails;
+    requireValid(modulusLength >= 2048 && modulusLength <= 4096);
+    imported.set(key.kid, publicKey);
+  }
+  return imported;
 }
 
 // One client per trusted realm. No endpoint or key comes from a token.
@@ -52,22 +60,31 @@ export function demoBackend({ issuer, audience, timeoutMs = 2000 }) {
   requireValid(realm && audience === realm + "-web" &&
     Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 10000);
 
-  let cached;
+  let keys = new Map();
+  let until = 0;
   let pending;
   let retryAfter = 0;
+
+  async function refresh(now) {
+    // A failed request leaves unexpired keys usable. Any answer replaces them,
+    // so an empty or invalid set takes effect at once.
+    const data = await request(issuer + "/keys", timeoutMs);
+    keys = new Map();
+    keys = importSigningKeys(data);
+    until = now + 60000;
+  }
+
   async function signingKey(kid) {
     const now = performance.now();
-    if (cached?.kid === kid && now < cached.until) return cached.publicKey;
+    if (now < until && keys.has(kid)) return keys.get(kid);
     if (!pending) {
       requireValid(now >= retryAfter);
       retryAfter = now + 5000;
-      pending = request(issuer + "/keys", timeoutMs)
-        .then(data => { cached = { ...importSigningKey(data), until: now + 60000 }; })
-        .finally(() => { pending = undefined; });
+      pending = refresh(now).finally(() => { pending = undefined; });
     }
     await pending;
-    requireValid(cached.kid === kid);
-    return cached.publicKey;
+    requireValid(keys.has(kid));
+    return keys.get(kid);
   }
 
   return Object.freeze({
