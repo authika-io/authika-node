@@ -1,5 +1,5 @@
 // Compile-only fixture. It is never executed.
-import { AdminError, AuthError, backend, demoAdmin, specVersion, type Identity } from "@authika/node";
+import { AdminError, AuthError, backend, demoAdmin, memoryStore, specVersion, type Identity } from "@authika/node";
 
 export async function signIn(nonce: string, idToken: string, accessToken: string): Promise<Identity | undefined> {
   const client = backend({ issuer: "https://login.example.test/realms/demo", audience: "web" });
@@ -9,6 +9,17 @@ export async function signIn(nonce: string, idToken: string, accessToken: string
     if (error instanceof AuthError && error.code === "denied") return undefined;
     throw error;
   }
+}
+
+export async function wholeSignIn(handle: string, query: string): Promise<string> {
+  const app = backend({ issuer: "https://login.example.test/realms/demo", audience: "web" })
+    .signIn({ redirectUri: "https://app.example.test/callback", store: memoryStore() });
+  const { url }: { url: string } = await app.start();
+  const session = app.resume((await app.finish(handle, query)).save());
+  await session.signOut();
+  // @ts-expect-error The redirect address is required.
+  backend({ issuer: url, audience: "web" }).signIn({});
+  return session.refresh();
 }
 
 export async function administer(credential: string): Promise<string[]> {

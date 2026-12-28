@@ -4,7 +4,43 @@ Use Node.js 22 or later. The package has no dependencies and includes
 TypeScript declarations. It is a pre-release without a human security review,
 so do not use it for real identities yet.
 
-## Check a sign-in
+## Sign in
+
+```js
+import { backend } from "@authika/node";
+
+// Once per realm. Issuer and audience come from trusted configuration.
+const client = backend({ issuer: "https://login.example.com/realms/demo", audience: "web" });
+const signIn = client.signIn({ redirectUri: "https://app.example.com/callback" });
+
+// Login route: remember the handle for this browser and redirect to the URL.
+const { url, handle } = await signIn.start();
+
+// Callback route: pass the handle and the query of the request.
+const session = await signIn.finish(handle, query);
+console.log(session.issuer, session.sub);
+
+const accessToken = await session.refresh();
+await session.signOut();
+```
+
+- Keep the handle in an `HttpOnly`, `Secure`, `SameSite=Lax` cookie or in the server-side
+  session. It ties the callback to the browser that started it.
+- `finish` uses up the sign-in, even when it fails. Start again after any error.
+- A failed refresh ends the session, because the issuer may already have used up
+  the token. Simultaneous calls share one request.
+- Save the session on the server after every refresh and protect it like a
+  password. Only one process may refresh it at a time.
+- Sign-out ends local access at once. `unavailable` then means that the issuer
+  did not confirm it.
+- `store` takes a shared store with an atomic `take` when several processes run.
+  The default `memoryStore()` keeps up to 10000 pending sign-ins for ten minutes.
+- `clientSecret` authenticates an application that has a secret. `scope` starts
+  with `openid`, the default.
+
+## Check tokens yourself
+
+Use this when other code handles the redirect and the code exchange.
 
 ```js
 import { backend } from "@authika/node";
@@ -97,9 +133,8 @@ and regenerate it instead of editing that file.
 ## Tests
 
 Run `npm test`. `npm run types` checks the declarations with a local TypeScript
-compiler. The Authika repository runs `live.mjs`, `live-admin.mjs` and
-`cases.mjs` against running issuers with synthetic input on stdin.
+compiler. The Authika repository runs `live.mjs`, `live-admin.mjs`,
+`cases.mjs` and `flow-runner.mjs` against running issuers with synthetic input on stdin.
 
-Durable transaction storage, code exchange and human security review remain
-prerequisites for broader use. Install locally with
+A human security review remains a prerequisite for broader use. Install locally with
 `npm install /path/to/authika-node`.
