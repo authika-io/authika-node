@@ -99,6 +99,34 @@ lookup.
 [synthetic issuers](https://github.com/authika-io/authika/blob/main/docs/oidc-demo.md)
 on port 8081 with their web clients.
 
+## Machine clients
+
+A service without a person gets its own access tokens, and an API checks the
+tokens of its callers. In both cases the audience is the client ID of your own
+service. So far only the
+[synthetic issuer](https://github.com/authika-io/authika/blob/main/docs/oidc-demo.md)
+offers this, not the sign-in service.
+
+```js
+const service = backend({ issuer, audience: "east-service" });
+const tokens = service.serviceTokens({ clientSecret, scope: "demo.read" });
+const accessToken = await tokens.get();
+
+const api = backend({ issuer, audience: "east-inspector" });
+const inspector = api.inspector({ clientSecret: apiSecret });
+const { clientId } = await inspector.authorize(request.headers.authorization, "demo.read");
+```
+
+- `get` keeps the token until 30 seconds before it expires, or half of a
+  shorter life. Simultaneous calls share one request. An outage leaves an unexpired token usable, and a
+  failed request is repeated after five seconds at the earliest.
+- `authorize` checks the `Authorization` header and one scope. `inspect` only
+  returns what the issuer says about a token: active, client ID and scopes.
+- The code `denied` means that the token or scope is missing. `unavailable` means that
+  the issuer gave no clear answer, so grant nothing. Refused credentials of the
+  API itself also count as unavailable.
+- Inspections are never cached, so a revocation counts at once.
+
 ## Admin client
 
 The client manages users and clients of one realm in the
