@@ -56,7 +56,7 @@ function redirectUrl(value) {
 export function signInFlow({ issuer, audience, timeoutMs, locate, verify },
   { redirectUri, clientSecret, scope = "openid", store = memoryStore() }) {
   redirectUrl(redirectUri);
-  if (typeof scope !== "string" || !/^openid( [a-z_]{1,64}){0,16}$/.test(scope) || scope.endsWith("\n") ||
+  if (typeof scope !== "string" || scope.length > 256 || !/^openid( [a-z_]+)*$/.test(scope) || scope.endsWith("\n") ||
       (clientSecret !== undefined && !opaque(clientSecret))) throw new Error("invalid input");
 
   async function endpoint(name) {
