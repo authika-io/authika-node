@@ -61,7 +61,8 @@ async function checkIdToken(token, { issuer, audience, nonce, key }) {
     const sole = Array.isArray(c.aud) && c.aud.length === 1 ? c.aud[0] : c.aud;
     requireValid(c.iss === issuer && sole === audience && c.nonce === nonce && text(c.sub) &&
       Number.isSafeInteger(c.iat) && Number.isSafeInteger(c.exp) && c.iat <= now + clockSkewSeconds &&
-      now < c.exp && c.iat < c.exp && c.exp - c.iat <= maxTokenSeconds);
+      now < c.exp && c.iat < c.exp && c.exp - c.iat <= maxTokenSeconds &&
+      (c.nbf === undefined || (Number.isSafeInteger(c.nbf) && c.nbf <= now + clockSkewSeconds)));
     return c.sub;
   } catch {
     throw new AuthError("denied", "denied");

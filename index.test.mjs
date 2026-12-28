@@ -38,7 +38,7 @@ test("rejects foreign claims, invalid time, tampering and algorithm substitution
   const client = demoBackend(config);
   const now = Math.floor(Date.now() / 1000);
   for (const invalid of [token({ aud: "west-web" }), token({ iss: config.issuer + "/" }),
-    token({ nonce: "wrong" }), token({ exp: now }), token({ iat: now + 61 }), token({ exp: now + 301 }),
+    token({ nonce: "wrong" }), token({ exp: now }), token({ iat: now + 61 }), token({ nbf: now + 90 }), token({ nbf: null }), token({ exp: now + 301 }),
     token({ aud: ["east-web", "west-web"] }), token({ sub: "" }), token({}, { alg: "none" }),
     token().split(".").slice(0, 2).join(".") + ".AAAA", access]) {
     await assert.rejects(client.callback("nonce")(invalid), /rejected/);
