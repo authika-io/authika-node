@@ -15,11 +15,12 @@
     "index.d.mts",
     "admin.mjs",
     "contract.mjs",
+    "flow.mjs",
     "keys.mjs",
     "transport.mjs"
   ],
   "scripts": {
-    "test": "node --test index.test.mjs admin.test.mjs",
+    "test": "node --test index.test.mjs flow.test.mjs admin.test.mjs",
     "types": "tsc --noEmit --strict --module NodeNext --target ES2024 --lib ES2024,DOM,DOM.AsyncIterable types.test.mts"
   },
   "engines": {

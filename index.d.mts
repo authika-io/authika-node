@@ -32,6 +32,55 @@ export interface Backend {
   ) => Promise<Identity>;
   /** Check that an access token still belongs to a live session. */
   userInfo(accessToken: string, options?: CallOptions): Promise<Identity>;
+  /** Handle the whole sign-in: redirect, callback, refresh and sign-out. */
+  signIn(options: SignInOptions): SignIn;
+}
+
+export interface PendingSignIn {
+  state: string;
+  nonce: string;
+  verifier: string;
+}
+
+export interface TransactionStore {
+  put(key: string, value: PendingSignIn, ttlMs: number): Promise<void>;
+  /** Return and remove the value in one atomic step. */
+  take(key: string): Promise<PendingSignIn | undefined>;
+}
+
+/** Keeps up to 10000 pending sign-ins of one process. */
+export declare function memoryStore(): TransactionStore;
+
+export interface SignInOptions {
+  /** Exactly the registered address. */
+  redirectUri: string;
+  clientSecret?: string;
+  /** Starts with `openid`, which is also the default. */
+  scope?: string;
+  store?: TransactionStore;
+}
+
+export interface SavedSession {
+  issuer: string;
+  audience: string;
+  sub: string;
+  idToken: string;
+  accessToken: string;
+  refreshToken: string;
+}
+
+export interface Session extends Identity {
+  readonly accessToken: string | undefined;
+  refresh(): Promise<string>;
+  signOut(): Promise<void>;
+  signOutUrl(postLogoutRedirectUri?: string): Promise<string>;
+  save(): SavedSession;
+}
+
+export interface SignIn {
+  start(): Promise<{ url: string; handle: string }>;
+  finish(handle: string | undefined, query: string | URLSearchParams): Promise<Session>;
+  resume(saved: SavedSession): Session;
 }
 
 export declare class AuthError extends Error {

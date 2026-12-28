@@ -24,16 +24,22 @@ export function abortable(work, signal) {
  * Return the parsed body of a 200 answer, or undefined when it is too large or
  * not JSON. Any other status or a transport failure throws.
  */
-export async function getJson(url, timeoutMs, access) {
-  const response = await fetch(url, {
-    redirect: "error",
-    signal: AbortSignal.timeout(timeoutMs),
-    headers: access ? { authorization: "Bearer " + access } : {},
-  });
+export function getJson(url, timeoutMs, access) {
+  return request(url, timeoutMs, { headers: access ? { authorization: "Bearer " + access } : {} }, [401, 403]);
+}
+
+/** Send a form once. HTTP 400 and 401 mean that the issuer refused it. */
+export function postForm(url, timeoutMs, form, authorization) {
+  const headers = authorization ? { authorization } : {};
+  return request(url, timeoutMs, { method: "POST", headers, body: new URLSearchParams(form) }, [400, 401]);
+}
+
+async function request(url, timeoutMs, options, refusals) {
+  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(timeoutMs), ...options });
   const chunks = [];
   let size = 0;
   try {
-    if (response.status === 401 || response.status === 403) throw new AuthError("denied", "denied");
+    if (refusals.includes(response.status)) throw new AuthError("denied", "denied");
     if (response.status !== 200) throw new AuthError("unavailable", "unavailable");
     for await (const chunk of response.body) {
       size += chunk.length;
