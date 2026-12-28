@@ -10,3 +10,4 @@ jobs:
         with:
           persist-credentials: false
       - run: npm test
+      - run: npx --yes -p typescript@7.1.2 npm run types

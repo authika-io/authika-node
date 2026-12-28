@@ -105,6 +105,25 @@ test("bounds each attempt on timeout", async t => {
   assert.equal(fetch.mock.callCount(), 3);
 });
 
+test("cancellation ends an operation without another attempt", async t => {
+  const controller = new AbortController();
+  const fetch = t.mock.method(globalThis, "fetch", (_, { signal }) =>
+    new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))));
+  const { users } = demoAdmin(config);
+  const reading = users.read("alice", { signal: controller.signal });
+  setTimeout(() => controller.abort(new Error("stopped")), 5);
+  await assert.rejects(reading, { message: "stopped" });
+  await assert.rejects(users.delete("alice", version, { signal: controller.signal }), { message: "stopped" });
+  assert.equal(fetch.mock.callCount(), 1);
+  // Also while waiting between two attempts.
+  const waiting = new AbortController();
+  fetch.mock.mockImplementation(async () => new Response("", { status: 503 }));
+  setTimeout(() => waiting.abort(new Error("stopped")), 20);
+  const slow = demoAdmin({ ...config, retryDelayMs: 1000 }).users;
+  await assert.rejects(slow.list({ signal: waiting.signal }), { message: "stopped" });
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
 test("refuses foreign or excessive credentials and invalid input before any request", async t => {
   const forms = serve(t, record);
   for (const invalid of [{ credential: "west-admin:" + secret }, { credential: "platform:" + secret },
