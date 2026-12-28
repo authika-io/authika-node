@@ -22,6 +22,15 @@ export async function wholeSignIn(handle: string, query: string): Promise<string
   return session.refresh();
 }
 
+export async function callService(clientSecret: string, header: string | null): Promise<string | undefined> {
+  const client = backend({ issuer: "https://login.example.test/realms/demo", audience: "service" });
+  const token: string = await client.serviceTokens({ clientSecret, scope: "demo.read" }).get();
+  // @ts-expect-error The scope is required.
+  client.serviceTokens({ clientSecret });
+  const { clientId } = await client.inspector({ clientSecret }).authorize(header ?? "Bearer " + token, "demo.read");
+  return clientId;
+}
+
 export async function administer(credential: string): Promise<string[]> {
   const { users } = demoAdmin({ realm: "east", credential });
   const record = await users.create("alice", "demo");

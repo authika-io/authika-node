@@ -28,8 +28,28 @@ export function getJson(url, timeoutMs, access) {
   return request(url, timeoutMs, { headers: access ? { authorization: "Bearer " + access } : {} }, [401, 403]);
 }
 
+export const opaque = value =>
+  typeof value === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(value) && !value.endsWith("\n");
+
+/** Sends forms of one application to the issuer's endpoints. */
+export function formClient({ audience, timeoutMs, locate }, clientSecret) {
+  async function endpoint(name) {
+    const url = (await locate())[name];
+    if (!url) throw new AuthError("Endpoint unavailable", "unavailable");
+    return url;
+  }
+  return {
+    endpoint,
+    // Sent once. A lost answer may already have consumed the code or token.
+    async post(name, form) {
+      const secret = clientSecret && "Basic " + Buffer.from(audience + ":" + clientSecret).toString("base64");
+      return postForm(await endpoint(name), timeoutMs, secret ? form : { client_id: audience, ...form }, secret);
+    },
+  };
+}
+
 /** Send a form once. HTTP 400 and 401 mean that the issuer refused it. */
-export function postForm(url, timeoutMs, form, authorization) {
+function postForm(url, timeoutMs, form, authorization) {
   const headers = authorization ? { authorization } : {};
   return request(url, timeoutMs, { method: "POST", headers, body: new URLSearchParams(form) }, [400, 401]);
 }

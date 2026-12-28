@@ -1,8 +1,9 @@
-// Runs one sign-in at a time for the shared flow test. One JSON command and one answer per line.
+// Runs sign-ins and machine clients for the shared live tests. One JSON command and one answer per line.
 import { createInterface } from "node:readline";
 import { backend } from "./index.mjs";
 
-let flow, session;
+let flow, session, tokens, inspector;
+const report = ({ active, clientId, scopes }) => ({ active, client_id: clientId ?? null, scopes });
 const commands = {
   async configure({ issuer, audience, redirect_uri, client_secret }) {
     flow = backend({ issuer, audience }).signIn({ redirectUri: redirect_uri, clientSecret: client_secret ?? undefined });
@@ -22,6 +23,20 @@ const commands = {
     await session.signOut();
     return {};
   },
+  async service({ issuer, audience, client_secret, scope }) {
+    tokens = backend({ issuer, audience }).serviceTokens({ clientSecret: client_secret, scope });
+    return {};
+  },
+  async get() {
+    const [access_token, second] = await Promise.all([tokens.get(), tokens.get()]);
+    return { access_token, shared: access_token === second };
+  },
+  async inspector({ issuer, audience, client_secret }) {
+    inspector = backend({ issuer, audience }).inspector({ clientSecret: client_secret });
+    return {};
+  },
+  inspect: async ({ token }) => report(await inspector.inspect(token)),
+  authorize: async ({ header, scope }) => report(await inspector.authorize(header, scope)),
 };
 
 for await (const line of createInterface({ input: process.stdin })) {

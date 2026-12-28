@@ -1,6 +1,7 @@
 import { verify } from "node:crypto";
 import { signInFlow } from "./flow.mjs";
 import { discovery, importKeys, keyCache } from "./keys.mjs";
+import { tokenInspector, tokenSource } from "./machine.mjs";
 import { abortable, AuthError, getJson } from "./transport.mjs";
 
 export { AdminError, demoAdmin } from "./admin.mjs";
@@ -120,8 +121,11 @@ function client({ issuer, audience, timeoutMs = 2000, jwks }, endpoints) {
     },
   };
 
+  const realm = { audience, timeoutMs, locate };
   return Object.freeze({
     ...checks,
+    serviceTokens: options => tokenSource(realm, options),
+    inspector: options => tokenInspector(realm, options),
     signIn: options => signInFlow({ issuer, audience, timeoutMs, locate, verify: checks.callback }, options),
   });
 }

@@ -1,9 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { AuthError, postForm } from "./transport.mjs";
+import { AuthError, formClient, opaque } from "./transport.mjs";
 
 const pendingMs = 600000;
 const maxPending = 10000;
-const opaque = value => typeof value === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(value) && !value.endsWith("\n");
 const random = () => randomBytes(32).toString("base64url");
 const denied = () => new AuthError("Sign-in rejected", "denied");
 
@@ -59,17 +58,7 @@ export function signInFlow({ issuer, audience, timeoutMs, locate, verify },
   if (typeof scope !== "string" || scope.length > 256 || !/^openid( [a-z_]+)*$/.test(scope) || scope.endsWith("\n") ||
       (clientSecret !== undefined && !opaque(clientSecret))) throw new Error("invalid input");
 
-  async function endpoint(name) {
-    const url = (await locate())[name];
-    if (!url) throw new AuthError("Endpoint unavailable", "unavailable");
-    return url;
-  }
-
-  // Sent once. A lost answer may already have consumed the code or token.
-  async function post(name, form) {
-    const secret = clientSecret && "Basic " + Buffer.from(audience + ":" + clientSecret).toString("base64");
-    return postForm(await endpoint(name), timeoutMs, secret ? form : { client_id: audience, ...form }, secret);
-  }
+  const { endpoint, post } = formClient({ audience, timeoutMs, locate }, clientSecret);
 
   function credentials(answer) {
     if (typeof answer?.token_type !== "string" || answer.token_type.toLowerCase() !== "bearer" ||

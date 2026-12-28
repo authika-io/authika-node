@@ -61,6 +61,7 @@ export function discovery(issuer, timeoutMs) {
       keys: data.jwks_uri, userinfo: data.userinfo_endpoint,
       authorization: optional(data.authorization_endpoint), token: optional(data.token_endpoint),
       revocation: optional(data.revocation_endpoint), endSession: optional(data.end_session_endpoint),
+      introspection: optional(data.introspection_endpoint),
     };
   });
   return async () => {

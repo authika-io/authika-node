@@ -34,6 +34,28 @@ export interface Backend {
   userInfo(accessToken: string, options?: CallOptions): Promise<Identity>;
   /** Handle the whole sign-in: redirect, callback, refresh and sign-out. */
   signIn(options: SignInOptions): SignIn;
+  /** Get access tokens for this machine client. The audience is its client ID. */
+  serviceTokens(options: { clientSecret: string; scope: string }): ServiceTokens;
+  /** Check access tokens of requests to this API. The audience is its client ID. */
+  inspector(options: { clientSecret: string }): Inspector;
+}
+
+export interface ServiceTokens {
+  /** Return a live access token. It is renewed before it expires. */
+  get(): Promise<string>;
+}
+
+export interface Inspection {
+  active: boolean;
+  /** Undefined for an inactive token. */
+  clientId: string | undefined;
+  scopes: string[];
+}
+
+export interface Inspector {
+  inspect(token: string): Promise<Inspection>;
+  /** Check an Authorization header and one required scope. Rejects with `denied` otherwise. */
+  authorize(header: string | null | undefined, scope: string): Promise<Inspection>;
 }
 
 export interface PendingSignIn {
