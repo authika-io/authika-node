@@ -22,10 +22,14 @@ export async function fastifySignIn(fastify, { signIn, logoutPath = "/logout", .
   }));
   const routes = { [options.loginPath ?? "/login"]: web.login, [new URL(signIn.redirectUri).pathname]: web.callback,
     [logoutPath]: web.logout };
-  for (const [url, work] of Object.entries(routes)) {
-    fastify.route({ method: ["GET", "POST"], url, exposeHeadRoute: false,
-      handler: async (request, reply) => send(reply, await work(request)) });
-  }
+  await fastify.register(async scope => {
+    // Fastify refuses HTML forms without a parser. The sign-out ignores the content.
+    scope.addContentTypeParser("*", { parseAs: "string" }, (request, body, done) => done(null));
+    for (const [url, work] of Object.entries(routes)) {
+      scope.route({ method: ["GET", "POST"], url, exposeHeadRoute: false,
+        handler: async (request, reply) => send(reply, await work(request)) });
+    }
+  });
 }
 
 // Share the decorators with the instance that registers the plugin.

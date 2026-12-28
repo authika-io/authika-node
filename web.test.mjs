@@ -86,8 +86,8 @@ async function site(t, framework, options) {
   t.after(() => { server.closeAllConnections?.(); return server.close(); });
 
   function browser(cookies = new Map()) {
-    async function send(method, address, headers = {}) {
-      const response = await fetch(new URL(address, origin), { method, redirect: "manual",
+    async function send(method, address, headers = {}, body) {
+      const response = await fetch(new URL(address, origin), { method, body, redirect: "manual",
         headers: { cookie: [...cookies].map(pair => pair.join("=")).join("; "), ...headers } });
       for (const line of response.headers.getSetCookie()) {
         assert.match(line, /; Path=\/; HttpOnly; SameSite=Lax/);
@@ -122,7 +122,8 @@ for (const framework of Object.keys(frameworks)) {
     assert.equal(await user.status("GET", "/"), 200);
     const copy = browser(new Map(user.cookies));
     assert.equal(await user.status("GET", "/logout"), 405);
-    assert.equal(await user.status("POST", "/logout"), 303);
+    // This is what an HTML form sends.
+    assert.equal(await user.status("POST", "/logout", {}, new URLSearchParams({ button: "" })), 303);
     for (const visitor of [user, copy]) assert.equal(await visitor.status("GET", "/"), 401);
     assert.deepEqual(state.revoked, ["refresh"]);
   });
