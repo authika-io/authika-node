@@ -33,6 +33,7 @@ function setup(t, options = {}) {
   }
   t.mock.method(globalThis, "fetch", async (url, { body, headers, redirect }) => {
     assert.equal(redirect, "error");
+    if (state.broken) throw new TypeError("fetch failed", { cause: new Error("private") });
     const path = url.slice(issuer.length);
     if (path === "/.well-known/openid-configuration") {
       return Response.json({ issuer, jwks_uri: issuer + "/keys", userinfo_endpoint: issuer + "/userinfo",
@@ -122,6 +123,19 @@ test("ends the session after a lost or refused refresh and never repeats it", as
     assert.equal(state.forms.length, 2);
     t.mock.restoreAll();
   }
+});
+
+test("reports transport failures as unavailable", async t => {
+  const { state, flow, approve } = setup(t);
+  const unavailable = error => error instanceof AuthError && error.code === "unavailable" && error.cause === undefined;
+  const { url, handle } = await flow.start();
+  const session = await flow.finish(handle, approve(url));
+  const next = await flow.start();
+  state.broken = true;
+  await assert.rejects(flow.finish(next.handle, approve(next.url)), unavailable);
+  await assert.rejects(session.refresh(), unavailable);
+  const fresh = backend({ issuer, audience: "web" }).signIn({ redirectUri });
+  await assert.rejects(fresh.start(), unavailable);
 });
 
 test("reports exchange failures without details and sends a secret only in the header", async t => {

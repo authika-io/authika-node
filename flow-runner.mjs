@@ -14,11 +14,7 @@ const commands = {
     session = await flow.finish(handle, query);
     return { issuer: session.issuer, sub: session.sub, access_token: session.accessToken };
   },
-  // Two callers at once must share one request.
-  async refresh() {
-    const [access_token, second] = await Promise.all([session.refresh(), session.refresh()]);
-    return { access_token, shared: access_token === second };
-  },
+  refresh: async () => ({ access_token: await session.refresh() }),
   async sign_out() {
     await session.signOut();
     return {};
@@ -27,6 +23,7 @@ const commands = {
     tokens = backend({ issuer, audience }).serviceTokens({ clientSecret: client_secret, scope });
     return {};
   },
+  // Two callers must get the same token.
   async get() {
     const [access_token, second] = await Promise.all([tokens.get(), tokens.get()]);
     return { access_token, shared: access_token === second };

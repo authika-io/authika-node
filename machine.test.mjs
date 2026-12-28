@@ -126,3 +126,9 @@ test("checks options", t => {
   }
   assert.throws(() => client("api").inspector({}));
 });
+
+test("form-encodes the client ID in the header", async t => {
+  const { state, client } = setup(t);
+  await client("a+b:c d").serviceTokens({ clientSecret, scope: "demo.read" }).get();
+  assert.equal(state.calls[0][2], "Basic " + Buffer.from("a%2Bb%3Ac+d:" + clientSecret).toString("base64"));
+});
