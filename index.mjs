@@ -1,10 +1,23 @@
-import { createPublicKey, verify } from "node:crypto";
+import { verify } from "node:crypto";
+import { discovery, importKeys, keyCache } from "./keys.mjs";
+import { abortable, AuthError, getJson } from "./transport.mjs";
 
 export { AdminError, demoAdmin } from "./admin.mjs";
+export { specDigest, specVersion } from "./contract.mjs";
+export { AuthError };
+
+const maxTokenSeconds = 300;
+const clockSkewSeconds = 60;
+const maxTimeoutMs = 10000;
+// HTTPS, or HTTP to a literal loopback address. No query, dot segment or trailing slash.
+const issuerUrl =
+  /^(https:\/\/[a-z0-9]([a-z0-9.-]*[a-z0-9])?|http:\/\/(127\.0\.0\.1|\[::1\]))(:[0-9]{1,5})?(\/[A-Za-z0-9_-]+)*$/;
 
 function requireValid(condition) {
   if (!condition) throw new Error("invalid input");
 }
+
+const text = value => typeof value === "string" && value.length > 0 && value.length <= 256;
 
 function decode(segment) {
   const bytes = Buffer.from(segment, "base64url");
@@ -12,124 +25,108 @@ function decode(segment) {
   return bytes;
 }
 
-function parse(bytes) {
-  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+function parse(segment) {
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(decode(segment)));
 }
 
-async function request(url, timeoutMs, access) {
-  const response = await fetch(url, {
-    redirect: "error",
-    signal: AbortSignal.timeout(timeoutMs),
-    headers: access ? { authorization: "Bearer " + access } : {},
-  });
-  const chunks = [];
-  let size = 0;
+/** Replace every failure by a stable code. Only the caller's own abort reason passes. */
+async function guarded(message, signal, work) {
   try {
-    requireValid(response.status === 200);
-    for await (const chunk of response.body) {
-      size += chunk.length;
-      requireValid(size <= 16384);
-      chunks.push(chunk);
-    }
-    return parse(Buffer.concat(chunks));
-  } finally {
-    if (!response.bodyUsed) await response.body?.cancel();
+    signal?.throwIfAborted();
+    return await abortable(work(), signal);
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason;
+    if (error instanceof AuthError) throw new AuthError(message, error.code);
+    throw new AuthError(message, "unavailable");
   }
 }
 
-// The issuer publishes one key, or two while a rotation overlaps. Reject the
-// whole set if any member is unexpected.
-function importSigningKeys(data) {
-  requireValid(Array.isArray(data?.keys) && data.keys.length <= 2);
-  const imported = new Map();
-  for (const key of data.keys) {
-    requireValid(key?.kty === "RSA" && key.alg === "RS256" &&
-      (key.use === undefined || key.use === "sig") && key.d === undefined &&
-      typeof key.kid === "string" && key.kid.length > 0 && !imported.has(key.kid));
-    const publicKey = createPublicKey({ format: "jwk", key });
-    const { modulusLength } = publicKey.asymmetricKeyDetails;
-    requireValid(modulusLength >= 2048 && modulusLength <= 4096);
-    imported.set(key.kid, publicKey);
+async function checkIdToken(token, { issuer, audience, nonce, key }) {
+  let parts, header;
+  try {
+    requireValid(typeof token === "string" && token.length <= 8192);
+    parts = token.split(".");
+    requireValid(parts.length === 3);
+    header = parse(parts[0]);
+    requireValid(header.alg === "RS256" && header.typ === "JWT" && text(header.kid) &&
+      Object.keys(header).length === 3);
+  } catch {
+    throw new AuthError("denied", "denied");
   }
-  return imported;
+  const publicKey = await key(header.kid);
+  try {
+    requireValid(verify("RSA-SHA256", Buffer.from(parts[0] + "." + parts[1]), publicKey, decode(parts[2])));
+    const c = parse(parts[1]);
+    const now = Math.floor(Date.now() / 1000);
+    const sole = Array.isArray(c.aud) && c.aud.length === 1 ? c.aud[0] : c.aud;
+    requireValid(c.iss === issuer && sole === audience && c.nonce === nonce && text(c.sub) &&
+      Number.isSafeInteger(c.iat) && Number.isSafeInteger(c.exp) && c.iat <= now + clockSkewSeconds &&
+      now < c.exp && c.iat < c.exp && c.exp - c.iat <= maxTokenSeconds);
+    return c.sub;
+  } catch {
+    throw new AuthError("denied", "denied");
+  }
 }
 
-// One client per trusted realm. No endpoint or key comes from a token.
-export function demoBackend({ issuer, audience, timeoutMs = 2000 }) {
-  const realm = ["east", "west"].find(name => issuer === "http://127.0.0.1:8081/" + name);
-  requireValid(realm && audience === realm + "-web" &&
-    Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 10000);
-
-  let keys = new Map();
-  let until = 0;
-  let pending;
-  let retryAfter = 0;
-
-  async function refresh(now) {
-    // A failed request leaves unexpired keys usable. Any answer replaces them,
-    // so an empty or invalid set takes effect at once.
-    const data = await request(issuer + "/keys", timeoutMs);
-    keys = new Map();
-    keys = importSigningKeys(data);
-    until = now + 60000;
+function client({ issuer, audience, timeoutMs = 2000, jwks }, endpoints) {
+  requireValid(text(audience) && Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= maxTimeoutMs);
+  const locate = endpoints ? async () => endpoints : discovery(issuer, timeoutMs);
+  let key;
+  if (jwks === undefined) {
+    key = keyCache(locate, timeoutMs);
+  } else {
+    const pinned = importKeys(jwks);
+    requireValid(pinned?.size);
+    key = async kid => {
+      if (!pinned.has(kid)) throw new AuthError("denied", "denied");
+      return pinned.get(kid);
+    };
   }
 
-  async function signingKey(kid) {
-    const now = performance.now();
-    if (now < until && keys.has(kid)) return keys.get(kid);
-    if (!pending) {
-      requireValid(now >= retryAfter);
-      retryAfter = now + 5000;
-      pending = refresh(now).finally(() => { pending = undefined; });
+  async function subject(access) {
+    if (typeof access !== "string" || !/^[A-Za-z0-9_-]{1,256}$/.test(access) || access.endsWith("\n")) {
+      throw new AuthError("denied", "denied");
     }
-    await pending;
-    requireValid(keys.has(kid));
-    return keys.get(kid);
+    const profile = await getJson((await locate()).userinfo, timeoutMs, access);
+    if (!text(profile?.sub)) throw new AuthError("denied", "denied");
+    return profile.sub;
   }
 
   return Object.freeze({
     // Bind this closure to one server-side authorization transaction.
     callback(expectedNonce) {
-      requireValid(typeof expectedNonce === "string" && expectedNonce.length > 0 &&
-        expectedNonce.length <= 256);
+      requireValid(text(expectedNonce));
       let consumed = false;
-      return async token => {
-        try {
-          requireValid(!consumed);
-          consumed = true;
-          requireValid(typeof token === "string" && token.length <= 8192);
-          const parts = token.split(".");
-          requireValid(parts.length === 3);
-          const [header, payload, signature] = parts;
-          const h = parse(decode(header));
-          requireValid(h.alg === "RS256" && h.typ === "JWT" &&
-            typeof h.kid === "string" && h.kid.length > 0 &&
-            Object.keys(h).length === 3);
-          const key = await signingKey(h.kid);
-          requireValid(verify("RSA-SHA256", Buffer.from(header + "." + payload),
-            key, decode(signature)));
-          const c = parse(decode(payload));
-          const now = Math.floor(Date.now() / 1000);
-          requireValid(c.iss === issuer && c.aud === audience && c.nonce === expectedNonce &&
-            c.sub === realm + "-alice" && Object.keys(c).length === 6 &&
-            Number.isSafeInteger(c.iat) && Number.isSafeInteger(c.exp) &&
-            c.iat <= now && now < c.exp && c.exp - c.iat <= 120);
-          return { issuer, sub: c.sub };
-        } catch {
-          throw new Error("ID token rejected");
-        }
+      return async (idToken, accessToken, { signal } = {}) => {
+        const first = !consumed;
+        consumed = true;
+        return guarded("ID token rejected", signal, async () => {
+          if (!first) throw new AuthError("denied", "denied");
+          const sub = await checkIdToken(idToken, { issuer, audience, nonce: expectedNonce, key });
+          signal?.throwIfAborted();
+          if (accessToken !== undefined && await subject(accessToken) !== sub) {
+            throw new AuthError("denied", "denied");
+          }
+          return { issuer, sub };
+        });
       };
     },
 
-    async userInfo(access) {
-      try {
-        requireValid(typeof access === "string" && /^[A-Za-z0-9_-]{43}$/.test(access));
-        const result = await request(issuer + "/userinfo", timeoutMs, access);
-        requireValid(result.sub === realm + "-alice");
-        return { issuer, sub: result.sub };
-      } catch {
-        throw new Error("UserInfo unavailable or denied");
-      }
+    async userInfo(access, { signal } = {}) {
+      return guarded("UserInfo unavailable or denied", signal, async () => ({ issuer, sub: await subject(access) }));
     },
   });
+}
+
+/** One client per trusted realm. The issuer never comes from a token. */
+export function backend({ issuer, ...options }) {
+  requireValid(typeof issuer === "string" && issuer.length <= 512 && issuerUrl.test(issuer) && !issuer.endsWith("\n"));
+  return client({ issuer, ...options });
+}
+
+/** Accept only the two synthetic issuers, each with its own web client. */
+export function demoBackend({ issuer, audience, ...options }) {
+  const realm = ["east", "west"].find(name => issuer === "http://127.0.0.1:8081/" + name);
+  requireValid(realm && audience === realm + "-web");
+  return client({ issuer, audience, ...options }, { keys: issuer + "/keys", userinfo: issuer + "/userinfo" });
 }

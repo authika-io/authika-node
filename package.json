@@ -4,13 +4,25 @@
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
-  "exports": "./index.mjs",
+  "exports": {
+    ".": {
+      "types": "./index.d.mts",
+      "default": "./index.mjs"
+    }
+  },
   "files": [
     "index.mjs",
+    "index.d.mts",
     "admin.mjs",
-    "contract.mjs"
+    "contract.mjs",
+    "keys.mjs",
+    "transport.mjs"
   ],
   "scripts": {
-    "test": "node --test index.test.mjs admin.test.mjs"
+    "test": "node --test index.test.mjs admin.test.mjs",
+    "types": "tsc --noEmit --strict --module NodeNext --target ES2024 --lib ES2024,DOM,DOM.AsyncIterable types.test.mts"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { abortable } from "./transport.mjs";
 import { endpoint, errors, maxPage, retryable, revision, slug } from "./contract.mjs";
 
 const attempts = 3;
@@ -25,11 +26,13 @@ function readRecord(value) {
   return { label: value.label, enabled: value.enabled, version: value.version };
 }
 
-async function send(form, timeoutMs) {
+async function send(form, timeoutMs, signal) {
   let text = "";
   try {
+    const timeout = AbortSignal.timeout(timeoutMs);
     const response = await fetch(endpoint, {
-      method: "POST", body: form, redirect: "error", signal: AbortSignal.timeout(timeoutMs),
+      method: "POST", body: form, redirect: "error",
+      signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
     });
     if (response.status !== 200) {
       await response.body?.cancel();
@@ -43,6 +46,7 @@ async function send(form, timeoutMs) {
       text += decoder.decode(chunk, { stream: true });
     }
   } catch (error) {
+    if (signal?.aborted) throw signal.reason;
     // Fetch errors can describe the request. Replace them.
     throw error instanceof AdminError ? error : new AdminError("unavailable");
   }
@@ -62,30 +66,31 @@ export function demoAdmin({ realm, credential, timeoutMs = 2000, retryDelayMs = 
   check(Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 10000);
   check(Number.isInteger(retryDelayMs) && retryDelayMs >= 0 && retryDelayMs <= 1000);
 
-  async function call(kind, operation, fields) {
+  async function call(kind, operation, fields, signal) {
     const limit = retryable.includes(operation) ? attempts : 1;
     for (let attempt = 1; ; attempt++) {
+      signal?.throwIfAborted();
       try {
-        return await send(new URLSearchParams({ credential, realm, kind, operation, ...fields }), timeoutMs);
+        return await send(new URLSearchParams({ credential, realm, kind, operation, ...fields }), timeoutMs, signal);
       } catch (error) {
-        if (error.code !== "unavailable" || attempt >= limit) throw error;
-        await delay(retryDelayMs * 2 ** (attempt - 1));
+        if (signal?.aborted || error.code !== "unavailable" || attempt >= limit) throw error;
+        await abortable(delay(retryDelayMs * 2 ** (attempt - 1)), signal);
       }
     }
   }
 
   function records(kind) {
-    async function change(operation, id, fields = {}) {
+    async function change(operation, id, fields, { signal } = {}) {
       check(matches(slug, id));
       check(!("label" in fields) || matches(slug, fields.label));
       check(!("version" in fields) || matches(revision, fields.version));
-      return call(kind, operation, { id, ...fields });
+      return call(kind, operation, { id, ...fields }, signal);
     }
 
-    async function list({ limit = maxPage, cursor } = {}) {
+    async function list({ limit = maxPage, cursor, signal } = {}) {
       check(Number.isInteger(limit) && limit >= 1 && limit <= maxPage);
       check(cursor === undefined || matches(slug, cursor));
-      const page = await call(kind, "list", { limit, ...(cursor === undefined ? {} : { cursor }) });
+      const page = await call(kind, "list", { limit, ...(cursor === undefined ? {} : { cursor }) }, signal);
       check(Array.isArray(page?.items) && page.items.length <= limit, "invalid_response");
       let last = cursor ?? "";
       const items = page.items.map(item => {
@@ -100,21 +105,22 @@ export function demoAdmin({ realm, credential, timeoutMs = 2000, retryDelayMs = 
 
     return Object.freeze({
       list,
-      async *all({ limit } = {}) {
+      async *all({ limit, signal } = {}) {
         let cursor;
         do {
-          const page = await list({ limit, cursor });
+          const page = await list({ limit, cursor, signal });
           yield* page.items;
           cursor = page.next;
         } while (cursor !== null);
       },
-      read: async id => readRecord(await change("read", id)),
-      create: async (id, label) => readRecord(await change("create", id, { label })),
-      update: async (id, label, version) => readRecord(await change("update", id, { label, version })),
-      disable: async (id, version) => readRecord(await change("disable", id, { version })),
-      enable: async (id, version) => readRecord(await change("enable", id, { version })),
-      async delete(id, version) {
-        check(await change("delete", id, { version }) === null, "invalid_response");
+      read: async (id, options) => readRecord(await change("read", id, {}, options)),
+      create: async (id, label, options) => readRecord(await change("create", id, { label }, options)),
+      update: async (id, label, version, options) =>
+        readRecord(await change("update", id, { label, version }, options)),
+      disable: async (id, version, options) => readRecord(await change("disable", id, { version }, options)),
+      enable: async (id, version, options) => readRecord(await change("enable", id, { version }, options)),
+      async delete(id, version, options) {
+        check(await change("delete", id, { version }, options) === null, "invalid_response");
       },
     });
   }
