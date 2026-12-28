@@ -1,5 +1,9 @@
 // Compile-only fixture. It is never executed.
 import { AdminError, AuthError, backend, demoAdmin, memoryStore, specVersion, type Identity } from "@authika/node";
+import { expressSignIn, sessionStore } from "@authika/node/express";
+import { fastifySignIn } from "@authika/node/fastify";
+import express from "express";
+import Fastify from "fastify";
 
 export async function signIn(nonce: string, idToken: string, accessToken: string): Promise<Identity | undefined> {
   const client = backend({ issuer: "https://login.example.test/realms/demo", audience: "web" });
@@ -42,4 +46,19 @@ export async function administer(credential: string): Promise<string[]> {
   const ids: string[] = [];
   for await (const { id } of users.all({ limit: 10 })) ids.push(id);
   return ids;
+}
+
+export async function frameworks(): Promise<void> {
+  const signIn = backend({ issuer: "https://login.example.test/realms/demo", audience: "web" })
+    .signIn({ redirectUri: "https://app.example.test/callback" });
+  const auth = expressSignIn(signIn, { sessions: sessionStore(), lifetimeMs: 60000 });
+  express().get("/callback", auth.callback).get("/", auth.required, async (request, response) => {
+    const name: string | undefined = request.identity?.sub;
+    response.send(name ?? (await auth.session(request))?.accessToken);
+  });
+  const app = Fastify();
+  await app.register(fastifySignIn, { signIn });
+  // @ts-expect-error The sign-in is required.
+  await app.register(fastifySignIn, {});
+  app.get("/", { preHandler: app.authika.required }, async request => request.identity?.sub);
 }

@@ -128,6 +128,8 @@ export function signInFlow({ issuer, audience, timeoutMs, locate, verify },
   }
 
   return Object.freeze({
+    redirectUri,
+
     /** Keep the handle in a browser cookie that is HttpOnly and SameSite=Lax. */
     async start() {
       const authorization = await endpoint("authorization");

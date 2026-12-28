@@ -100,6 +100,7 @@ export interface Session extends Identity {
 }
 
 export interface SignIn {
+  readonly redirectUri: string;
   start(): Promise<{ url: string; handle: string }>;
   finish(handle: string | undefined, query: string | URLSearchParams): Promise<Session>;
   resume(saved: SavedSession): Session;

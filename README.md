@@ -38,6 +38,42 @@ await session.signOut();
 - `clientSecret` authenticates an application that has a secret. `scope` starts
   with `openid`, the default.
 
+## Express and Fastify
+
+```js
+import { expressSignIn } from "@authika/node/express";
+
+const auth = expressSignIn(signIn);
+app.all("/login", auth.login);
+app.all("/callback", auth.callback);
+app.all("/logout", auth.logout);
+app.get("/", auth.required, (request, response) => response.send(request.identity.sub));
+```
+
+```js
+import { fastifySignIn } from "@authika/node/fastify";
+
+// Adds the same three routes.
+await app.register(fastifySignIn, { signIn });
+app.get("/", { preHandler: app.authika.required }, async request => request.identity.sub);
+```
+
+- The first three routes start a sign-in, finish it and end the session. The callback
+  belongs at the path of the redirect URI. Sign-out accepts only POST.
+- `required` sends browsers without a session to `/login` and answers everyone
+  else with 401. A refused sign-in is 403, an unavailable issuer 503.
+- The browser gets a new random ID for every session. The cookies are `HttpOnly` and
+  `SameSite=Lax`, and with an HTTPS redirect URI also `Secure` and bound to the host.
+- Sessions with their tokens stay on the server for one hour at most (`lifetimeMs`).
+  A sign-out elsewhere takes effect here only after that. `client.userInfo` checks at once.
+- Several processes need a shared `sessions` store and a shared `TransactionStore`.
+- Sites below the same domain can still send a sign-out for a visitor, because
+  `SameSite` does not separate them.
+- `session(request)` returns the whole session, for example for its access token. Do
+  not refresh it there, because other requests can use the same one.
+
+The package works without either framework. Complete servers are in `examples`.
+
 ## Check tokens yourself
 
 Use this when other code handles the redirect and the code exchange.
@@ -160,7 +196,7 @@ and regenerate it instead of editing that file.
 
 ## Tests
 
-Run `npm test`. `npm run types` checks the declarations with a local TypeScript
+Run `npm ci` and `npm test`. `npm run types` checks the declarations with a local TypeScript
 compiler. The Authika repository runs `live.mjs`, `live-admin.mjs`,
 `cases.mjs` and `flow-runner.mjs` against running issuers with synthetic input on stdin.
 
