@@ -1,0 +1,36 @@
+// Runs one sign-in at a time for the shared flow test. One JSON command and one answer per line.
+import { createInterface } from "node:readline";
+import { backend } from "./index.mjs";
+
+let flow, session;
+const commands = {
+  async configure({ issuer, audience, redirect_uri, client_secret }) {
+    flow = backend({ issuer, audience }).signIn({ redirectUri: redirect_uri, clientSecret: client_secret ?? undefined });
+    return {};
+  },
+  start: () => flow.start(),
+  async finish({ handle, query }) {
+    session = await flow.finish(handle, query);
+    return { issuer: session.issuer, sub: session.sub, access_token: session.accessToken };
+  },
+  // Two callers at once must share one request.
+  async refresh() {
+    const [access_token, second] = await Promise.all([session.refresh(), session.refresh()]);
+    return { access_token, shared: access_token === second };
+  },
+  async sign_out() {
+    await session.signOut();
+    return {};
+  },
+};
+
+for await (const line of createInterface({ input: process.stdin })) {
+  const { command, ...options } = JSON.parse(line);
+  let answer;
+  try {
+    answer = await commands[command](options);
+  } catch (error) {
+    answer = { error: error.code ?? "failed" };
+  }
+  console.log(JSON.stringify(answer));
+}
