@@ -4,7 +4,79 @@ Use Node.js 22 or later. The package has no dependencies and includes
 TypeScript declarations. It is a pre-release without a human security review,
 so do not use it for real identities yet.
 
-## Check a sign-in
+## Sign in
+
+```js
+import { backend } from "@authika/node";
+
+// Once per realm. Issuer and audience come from trusted configuration.
+const client = backend({ issuer: "https://login.example.com/realms/demo", audience: "web" });
+const signIn = client.signIn({ redirectUri: "https://app.example.com/callback" });
+
+// Login route: remember the handle for this browser and redirect to the URL.
+const { url, handle } = await signIn.start();
+
+// Callback route: pass the handle and the query of the request.
+const session = await signIn.finish(handle, query);
+console.log(session.issuer, session.sub);
+
+const accessToken = await session.refresh();
+await session.signOut();
+```
+
+- Keep the handle in an `HttpOnly`, `Secure`, `SameSite=Lax` cookie or in the server-side
+  session. It ties the callback to the browser that started it.
+- `finish` uses up the sign-in, even when it fails. Start again after any error.
+- A failed refresh ends the session, because the issuer may already have used up
+  the token. Simultaneous calls share one request.
+- Save the session on the server after every refresh and protect it like a
+  password. Only one process may refresh it at a time.
+- Sign-out ends local access at once. `unavailable` then means that the issuer
+  did not confirm it.
+- `store` takes a shared store with an atomic `take` when several processes run.
+  The default `memoryStore()` keeps up to 10000 pending sign-ins for ten minutes.
+- `clientSecret` authenticates an application that has a secret. `scope` starts
+  with `openid`, the default.
+
+## Express and Fastify
+
+```js
+import { expressSignIn } from "@authika/node/express";
+
+const auth = expressSignIn(signIn);
+app.all("/login", auth.login);
+app.all("/callback", auth.callback);
+app.all("/logout", auth.logout);
+app.get("/", auth.required, (request, response) => response.send(request.identity.sub));
+```
+
+```js
+import { fastifySignIn } from "@authika/node/fastify";
+
+// Adds the same three routes.
+await app.register(fastifySignIn, { signIn });
+app.get("/", { preHandler: app.authika.required }, async request => request.identity.sub);
+```
+
+- The first three routes start a sign-in, finish it and end the session. The callback
+  belongs at the path of the redirect URI. Sign-out accepts only POST.
+- `required` sends browsers without a session to `/login` and answers everyone
+  else with 401. A refused sign-in is 403, an unavailable issuer 503.
+- The browser gets a new random ID for every session. The cookies are `HttpOnly` and
+  `SameSite=Lax`, and with an HTTPS redirect URI also `Secure` and bound to the host.
+- Sessions with their tokens stay on the server for one hour at most (`lifetimeMs`).
+  A sign-out elsewhere takes effect here only after that. `client.userInfo` checks at once.
+- Several processes need a shared `sessions` store and a shared `TransactionStore`.
+- Sites below the same domain can still send a sign-out for a visitor, because
+  `SameSite` does not separate them.
+- `session(request)` returns the whole session, for example for its access token. Do
+  not refresh it there, because other requests can use the same one.
+
+The package works without either framework. Complete servers are in `examples`.
+
+## Check tokens yourself
+
+Use this when other code handles the redirect and the code exchange.
 
 ```js
 import { backend } from "@authika/node";
@@ -63,6 +135,34 @@ lookup.
 [synthetic issuers](https://github.com/authika-io/authika/blob/main/docs/oidc-demo.md)
 on port 8081 with their web clients.
 
+## Machine clients
+
+A service without a person gets its own access tokens, and an API checks the
+tokens of its callers. In both cases the audience is the client ID of your own
+service. So far only the
+[synthetic issuer](https://github.com/authika-io/authika/blob/main/docs/oidc-demo.md)
+offers this, not the sign-in service.
+
+```js
+const service = backend({ issuer, audience: "east-service" });
+const tokens = service.serviceTokens({ clientSecret, scope: "demo.read" });
+const accessToken = await tokens.get();
+
+const api = backend({ issuer, audience: "east-inspector" });
+const inspector = api.inspector({ clientSecret: apiSecret });
+const { clientId } = await inspector.authorize(request.headers.authorization, "demo.read");
+```
+
+- `get` keeps the token until 30 seconds before it expires, or half of a
+  shorter life. Simultaneous calls share one request. An outage leaves an unexpired token usable, and a
+  failed request is repeated after five seconds at the earliest.
+- `authorize` checks the `Authorization` header and one scope. `inspect` only
+  returns what the issuer says about a token: active, client ID and scopes.
+- The code `denied` means that the token or scope is missing. `unavailable` means that
+  the issuer gave no clear answer, so grant nothing. Refused credentials of the
+  API itself also count as unavailable.
+- Inspections are never cached, so a revocation counts at once.
+
 ## Admin client
 
 The client manages users and clients of one realm in the
@@ -96,10 +196,9 @@ and regenerate it instead of editing that file.
 
 ## Tests
 
-Run `npm test`. `npm run types` checks the declarations with a local TypeScript
-compiler. The Authika repository runs `live.mjs`, `live-admin.mjs` and
-`cases.mjs` against running issuers with synthetic input on stdin.
+Run `npm ci` and `npm test`. `npm run types` checks the declarations with a local TypeScript
+compiler. The Authika repository runs `live.mjs`, `live-admin.mjs`,
+`cases.mjs` and `flow-runner.mjs` against running issuers with synthetic input on stdin.
 
-Durable transaction storage, code exchange and human security review remain
-prerequisites for broader use. Install locally with
+A human security review remains a prerequisite for broader use. Install locally with
 `npm install /path/to/authika-node`.

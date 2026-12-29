@@ -8,6 +8,14 @@
     ".": {
       "types": "./index.d.mts",
       "default": "./index.mjs"
+    },
+    "./express": {
+      "types": "./express.d.mts",
+      "default": "./express.mjs"
+    },
+    "./fastify": {
+      "types": "./fastify.d.mts",
+      "default": "./fastify.mjs"
     }
   },
   "files": [
@@ -15,14 +23,39 @@
     "index.d.mts",
     "admin.mjs",
     "contract.mjs",
+    "flow.mjs",
     "keys.mjs",
-    "transport.mjs"
+    "machine.mjs",
+    "transport.mjs",
+    "web.mjs",
+    "web.d.mts",
+    "express.mjs",
+    "express.d.mts",
+    "fastify.mjs",
+    "fastify.d.mts"
   ],
   "scripts": {
-    "test": "node --test index.test.mjs admin.test.mjs",
+    "test": "node --test index.test.mjs flow.test.mjs machine.test.mjs admin.test.mjs web.test.mjs",
     "types": "tsc --noEmit --strict --module NodeNext --target ES2024 --lib ES2024,DOM,DOM.AsyncIterable types.test.mts"
   },
   "engines": {
     "node": ">=22"
+  },
+  "peerDependencies": {
+    "express": "^5.0.0",
+    "fastify": "^5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "express": {
+      "optional": true
+    },
+    "fastify": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6",
+    "express": "5.3.0",
+    "fastify": "5.12.10"
   }
 }

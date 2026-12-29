@@ -9,5 +9,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - run: npm ci --ignore-scripts
       - run: npm test
       - run: npx --yes -p typescript@7.1.2 npm run types

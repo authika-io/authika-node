@@ -1,10 +1,13 @@
 import { verify } from "node:crypto";
+import { signInFlow } from "./flow.mjs";
 import { discovery, importKeys, keyCache } from "./keys.mjs";
+import { tokenInspector, tokenSource } from "./machine.mjs";
 import { abortable, AuthError, getJson } from "./transport.mjs";
 
 export { AdminError, demoAdmin } from "./admin.mjs";
 export { specDigest, specVersion } from "./contract.mjs";
 export { AuthError };
+export { memoryStore } from "./flow.mjs";
 
 const maxTokenSeconds = 300;
 const clockSkewSeconds = 60;
@@ -93,7 +96,7 @@ function client({ issuer, audience, timeoutMs = 2000, jwks }, endpoints) {
     return profile.sub;
   }
 
-  return Object.freeze({
+  const checks = {
     // Bind this closure to one server-side authorization transaction.
     callback(expectedNonce) {
       requireValid(text(expectedNonce));
@@ -116,6 +119,14 @@ function client({ issuer, audience, timeoutMs = 2000, jwks }, endpoints) {
     async userInfo(access, { signal } = {}) {
       return guarded("UserInfo unavailable or denied", signal, async () => ({ issuer, sub: await subject(access) }));
     },
+  };
+
+  const realm = { audience, timeoutMs, locate };
+  return Object.freeze({
+    ...checks,
+    serviceTokens: options => tokenSource(realm, options),
+    inspector: options => tokenInspector(realm, options),
+    signIn: options => signInFlow({ issuer, audience, timeoutMs, locate, verify: checks.callback }, options),
   });
 }
 
@@ -129,5 +140,8 @@ export function backend({ issuer, ...options }) {
 export function demoBackend({ issuer, audience, ...options }) {
   const realm = ["east", "west"].find(name => issuer === "http://127.0.0.1:8081/" + name);
   requireValid(realm && audience === realm + "-web");
-  return client({ issuer, audience, ...options }, { keys: issuer + "/keys", userinfo: issuer + "/userinfo" });
+  return client({ issuer, audience, ...options }, {
+    keys: issuer + "/keys", userinfo: issuer + "/userinfo", authorization: issuer + "/authorize",
+    token: issuer + "/token", revocation: issuer + "/revoke",
+  });
 }

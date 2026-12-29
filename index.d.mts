@@ -32,6 +32,78 @@ export interface Backend {
   ) => Promise<Identity>;
   /** Check that an access token still belongs to a live session. */
   userInfo(accessToken: string, options?: CallOptions): Promise<Identity>;
+  /** Handle the whole sign-in: redirect, callback, refresh and sign-out. */
+  signIn(options: SignInOptions): SignIn;
+  /** Get access tokens for this machine client. The audience is its client ID. */
+  serviceTokens(options: { clientSecret: string; scope: string }): ServiceTokens;
+  /** Check access tokens of requests to this API. The audience is its client ID. */
+  inspector(options: { clientSecret: string }): Inspector;
+}
+
+export interface ServiceTokens {
+  /** Return a live access token. It is renewed before it expires. */
+  get(): Promise<string>;
+}
+
+export interface Inspection {
+  active: boolean;
+  /** Undefined for an inactive token. */
+  clientId: string | undefined;
+  scopes: string[];
+}
+
+export interface Inspector {
+  inspect(token: string): Promise<Inspection>;
+  /** Check an Authorization header and one required scope. Rejects with `denied` otherwise. */
+  authorize(header: string | null | undefined, scope: string): Promise<Inspection>;
+}
+
+export interface PendingSignIn {
+  state: string;
+  nonce: string;
+  verifier: string;
+}
+
+export interface TransactionStore {
+  put(key: string, value: PendingSignIn, ttlMs: number): Promise<void>;
+  /** Return and remove the value in one atomic step. */
+  take(key: string): Promise<PendingSignIn | undefined>;
+}
+
+/** Keeps up to 10000 pending sign-ins of one process. */
+export declare function memoryStore(): TransactionStore;
+
+export interface SignInOptions {
+  /** Exactly the registered address. */
+  redirectUri: string;
+  clientSecret?: string;
+  /** Starts with `openid`, which is also the default. */
+  scope?: string;
+  store?: TransactionStore;
+}
+
+export interface SavedSession {
+  issuer: string;
+  audience: string;
+  sub: string;
+  idToken: string;
+  accessToken: string;
+  refreshToken: string;
+}
+
+export interface Session extends Identity {
+  readonly accessToken: string | undefined;
+  refresh(): Promise<string>;
+  signOut(): Promise<void>;
+  signOutUrl(postLogoutRedirectUri?: string): Promise<string>;
+  save(): SavedSession;
+}
+
+export interface SignIn {
+  readonly redirectUri: string;
+  start(): Promise<{ url: string; handle: string }>;
+  finish(handle: string | undefined, query: string | URLSearchParams): Promise<Session>;
+  resume(saved: SavedSession): Session;
 }
 
 export declare class AuthError extends Error {

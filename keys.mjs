@@ -56,7 +56,13 @@ export function discovery(issuer, timeoutMs) {
   const lookup = throttled(async () => {
     const data = await getJson(issuer + "/.well-known/openid-configuration", timeoutMs);
     if (data?.issuer !== issuer || !below(data.jwks_uri) || !below(data.userinfo_endpoint)) throw unavailable();
-    known = { keys: data.jwks_uri, userinfo: data.userinfo_endpoint };
+    const optional = url => below(url) ? url : undefined;
+    known = {
+      keys: data.jwks_uri, userinfo: data.userinfo_endpoint,
+      authorization: optional(data.authorization_endpoint), token: optional(data.token_endpoint),
+      revocation: optional(data.revocation_endpoint), endSession: optional(data.end_session_endpoint),
+      introspection: optional(data.introspection_endpoint),
+    };
   });
   return async () => {
     if (!known) await (lookup(performance.now()) ?? Promise.reject(unavailable()));
